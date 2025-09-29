@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Peta Web Flores Timur</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <style>
+        body, html, #map { height: 100%; width: 100%; margin: 0; padding: 0; }
+        #map { height: calc(100% - 56px); }
+        .legend-in-control { padding: 5px; margin-top: 5px; margin-left: 25px; border-radius: 5px; background: #f9f9f9; font-size: 12px; }
+        .legend-in-control h4 { font-size: 13px; margin: 0 0 5px; font-weight: bold; }
+        .legend-in-control i { width: 15px; height: 15px; display: inline-block; margin-right: 5px; opacity: 0.7; vertical-align: middle; }
+        .legend-in-control table td { vertical-align: middle; border: none; padding: 1px; }
+        .legend-in-control .line { height: 8px; display: inline-block; width: 20px; margin-right: 5px; vertical-align: middle; }
+        
+        /* Autocomplete Suggestions Styling */
+        #searchForm { position: relative; }
+        #suggestions-box {
+            position: absolute;
+            top: 100%; /* Position it right below the input */
+            left: 0;
+            right: 0;
+            background: white;
+            border: 1px solid #ccc;
+            border-top: none;
+            z-index: 1050; /* High z-index to be above other navbar content */
+            max-height: 200px;
+            overflow-y: auto;
+        }
+        .suggestion-item {
+            padding: 8px 12px;
+            cursor: pointer;
+            color: #333;
+        }
+        .suggestion-item:hover {
+            background-color: #f0f0f0;
+        }
+    </style>
+</head>
+<body>
+    <nav class="navbar navbar-expand-lg navbar-dark bg-dark">
+        <div class="container-fluid">
+            <a class="navbar-brand" href="#">Peta Flores Timur</a>
+            <div class="d-flex align-items-center ms-auto">
+                <form id="searchForm" autocomplete="off" class="me-2">
+                    <div class="input-group">
+                        <input type="text" class="form-control" placeholder="Cari Kecamatan..." id="searchInput">
+                        <button class="btn btn-light" type="submit"><i class="bi-search"></i></button>
+                    </div>
+                    <div id="suggestions-box"></div>
+                </form>
+                <ul class="navbar-nav mb-2 mb-lg-0">
+                    <li class="nav-item">
+                        <a class="nav-link" href="#" id="aboutLink">Tentang</a>
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </nav>
+
+    <div id="map"></div>
+
+    <div class="modal fade" id="infoModal" tabindex="-1"><div class="modal-dialog"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="infoModalLabel">Informasi</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body" id="infoModalBody"></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Tutup</button></div></div></div></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        var map = L.map('map').setView([-8.4, 122.9], 10);
+        var infoModal = new bootstrap.Modal(document.getElementById('infoModal'));
+        var osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+        var esriSatellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: '&copy; Esri' });
+
+        map.createPane('batasKecamatanPane'); map.getPane('batasKecamatanPane').style.zIndex = 410;
+        map.createPane('batasDesaPane');      map.getPane('batasDesaPane').style.zIndex = 420;
+        map.createPane('sungaiPane');         map.getPane('sungaiPane').style.zIndex = 430;
+        map.createPane('jalanPane');          map.getPane('jalanPane').style.zIndex = 440;
+        map.createPane('toponimiPane');       map.getPane('toponimiPane').style.zIndex = 450;
+
+        let batasKecamatanLayer;
+        let lastHighlighted;
+        let allKecamatanNames = [];
+
+        // --- FUNGSI INTERAKSI & STYLE --- //
+        function onEachFeature(feature, layer) { layer.on('click', function (e) { const modalTitle = document.getElementById('infoModalLabel'); const modalBody = document.getElementById('infoModalBody'); modalTitle.innerHTML = feature.properties.NAMOBJ || "Informasi"; let bodyContent = "<dl>"; for(const prop in feature.properties) { bodyContent += `<dt>${prop}</dt><dd>${feature.properties[prop]}</dd>`; } bodyContent += "</dl>"; modalBody.innerHTML = bodyContent; infoModal.show(); }); }
+        function onEachKecamatanFeature(feature, layer) { layer.on('click', function (e) { const modalTitle = document.getElementById('infoModalLabel'); const modalBody = document.getElementById('infoModalBody'); modalTitle.innerHTML = `Kecamatan ${feature.properties.WADMKC}`; modalBody.innerHTML = `<h5><i class="bi bi-people-fill"></i> ${feature.properties.Penduduk.toLocaleString()}</h5>`; infoModal.show(); }); layer.bindTooltip(feature.properties.WADMKC, { sticky: true }); }
+        function getKecamatanColor(p) { return p > 30000 ? '#8c510a' : p > 15000 ? '#bf812d' : '#dfc27d'; }
+        function styleKecamatan(feature) { return { fillColor: getKecamatanColor(feature.properties.Penduduk), weight: 2, opacity: 1, color: 'white', dashArray: '3', fillOpacity: 0.7 }; }
+        function styleJalan(feature) { let weight; switch (feature.properties.NAMA_UNSUR) { case 'Jalan Propinsi': weight = 4; break; case 'Jalan Kabupaten': weight = 3; break; default: weight = 1.5; } return { color: "#E53935", weight: weight }; }
+        
+        // --- FUNGSI LEGENDA & PENCARIAN --- //
+        function getKecamatanLegendHtml() { let grades = [0, 15000, 30000]; let tableHtml = '<h4>Penduduk Kecamatan</h4><table>'; for (var i = 0; i < grades.length; i++) { const from = grades[i]; const to = grades[i + 1]; const color = getKecamatanColor(from + 1); const label = to ? `${from.toLocaleString()}&ndash;${to.toLocaleString()}` : `${from.toLocaleString()}+`; tableHtml += `<tr><td><i style="background:${color}"></i></td><td>${label}</td></tr>`; } tableHtml += '</table>'; return tableHtml; }
+        function getJalanLegendHtml() { let html = '<h4>Legenda Jalan</h4>'; html += '<span class="line" style="background-color: #E53935; height: 4px;"></span> Jalan Propinsi<br>'; html += '<span class="line" style="background-color: #E53935; height: 3px;"></span> Jalan Kabupaten<br>'; html += '<span class="line" style="background-color: #E53935; height: 1.5px;"></span> Jalan Lain'; return html; }
+        function getSungaiLegendHtml() { return '<h4>Legenda Sungai</h4><span class="line" style="background-color: #03A9F4; height: 2px;"></span> Sungai'; }
+
+        function executeSearch(searchTerm) { if (!searchTerm) return; if (lastHighlighted) { batasKecamatanLayer.resetStyle(lastHighlighted); } let found = false; document.getElementById('suggestions-box').innerHTML = ''; document.getElementById('suggestions-box').style.display = 'none'; batasKecamatanLayer.eachLayer(function(layer) { if (layer.feature.properties.WADMKC.toLowerCase() === searchTerm.toLowerCase()) { map.fitBounds(layer.getBounds()); layer.setStyle({ color: '#00FFFF', weight: 5 }); layer.bringToFront(); lastHighlighted = layer; found = true; } }); if (!found) { alert("Kecamatan tidak ditemukan!"); } }
+        function handleSearchSubmit(e) { e.preventDefault(); executeSearch(document.getElementById('searchInput').value); }
+
+        // --- MEMUAT DATA & MEMBUAT LAYER --- //
+        Promise.all([ fetch('data/toponimi.geojson').then(r => r.json()), fetch('data/jalan.geojson').then(r => r.json()), fetch('data/sungai.geojson').then(r => r.json()), fetch('data/batas_desa.geojson').then(r => r.json()), fetch('data/batas_kecamatan.geojson').then(r => r.json()) ]).then(function (data) {
+            var toponimiLayer = L.geoJSON(data[0], { onEachFeature: onEachFeature, pointToLayer: (f, l) => L.marker(l), pane: 'toponimiPane' });
+            var jalanLayer = L.geoJSON(data[1], { style: styleJalan, onEachFeature: onEachFeature, pane: 'jalanPane' });
+            var sungaiLayer = L.geoJSON(data[2], { style: { color: "#03A9F4", weight: 2 }, onEachFeature: onEachFeature, pane: 'sungaiPane' });
+            var batasDesaLayer = L.geoJSON(data[3], { style: { color: "#4CAF50", weight: 1, opacity: 1, fillOpacity: 0.2 }, onEachFeature: onEachFeature, pane: 'batasDesaPane' });
+            batasKecamatanLayer = L.geoJSON(data[4], { style: styleKecamatan, onEachFeature: onEachKecamatanFeature, pane: 'batasKecamatanPane' });
+
+            batasKecamatanLayer.eachLayer(layer => { allKecamatanNames.push(layer.feature.properties.WADMKC); });
+
+            batasDesaLayer.addTo(map); batasKecamatanLayer.addTo(map); sungaiLayer.addTo(map); jalanLayer.addTo(map); toponimiLayer.addTo(map);
+
+            var orderedOverlays = { "Toponimi": toponimiLayer, "Jalan": jalanLayer, "Sungai": sungaiLayer, "Batas Desa": batasDesaLayer, "Batas Kecamatan": batasKecamatanLayer };
+            var baseMaps = { "OpenStreetMap": osm, "Esri Satellite": esriSatellite };
+            var layerControl = L.control.layers(baseMaps, orderedOverlays, { collapsed: true }).addTo(map);
+
+            document.getElementById('searchForm').addEventListener('submit', handleSearchSubmit);
+            document.getElementById('aboutLink').addEventListener('click', function(e) {
+                e.preventDefault();
+                const modalTitle = document.getElementById('infoModalLabel');
+                const modalBody = document.getElementById('infoModalBody');
+                modalTitle.innerHTML = "Tentang Peta Ini";
+                modalBody.innerHTML = "<p>Peta ini menampilkan data geografis wilayah Kabupaten Flores Timur.</p><p>Dibuat menggunakan Leaflet.js dan Bootstrap sebagai bagian dari tugas PGWEB.</p><p><b>Nama Pembuat</b></p><ul><li>Muhammad Naufal Hanif</li><li>NIM: 24/535877/SV/24322</li><li>Kelas B</li></ul>";
+                infoModal.show();
+            });
+            
+            const searchInput = document.getElementById('searchInput');
+            const suggestionsBox = document.getElementById('suggestions-box');
+
+            searchInput.addEventListener('input', function() {
+                const query = this.value.toLowerCase();
+                suggestionsBox.innerHTML = '';
+                if (!query) { suggestionsBox.style.display = 'none'; return; }
+                const matches = allKecamatanNames.filter(kec => kec.toLowerCase().includes(query));
+                if (matches.length > 0) {
+                    matches.forEach(match => {
+                        const div = document.createElement('div');
+                        div.className = 'suggestion-item';
+                        div.textContent = match;
+                        div.addEventListener('click', function() { searchInput.value = match; suggestionsBox.innerHTML = ''; suggestionsBox.style.display = 'none'; executeSearch(match); });
+                        suggestionsBox.appendChild(div);
+                    });
+                    suggestionsBox.style.display = 'block';
+                } else { suggestionsBox.style.display = 'none'; }
+            });
+
+            map.on('click', function() { suggestionsBox.style.display = 'none'; });
+
+            const overlaysContainer = layerControl.getContainer().querySelector('.leaflet-control-layers-overlays');
+            overlaysContainer.querySelectorAll('.leaflet-control-layers-selector').forEach(selector => {
+                const layerName = selector.nextElementSibling.textContent.trim();
+                let legendDiv = null;
+                if (layerName === 'Jalan') { legendDiv = document.createElement('div'); legendDiv.innerHTML = getJalanLegendHtml(); }
+                else if (layerName === 'Batas Kecamatan') { legendDiv = document.createElement('div'); legendDiv.innerHTML = getKecamatanLegendHtml(); }
+                else if (layerName === 'Sungai') { legendDiv = document.createElement('div'); legendDiv.innerHTML = getSungaiLegendHtml(); }
+                if (legendDiv) { legendDiv.className = 'legend-in-control'; selector.parentNode.parentNode.insertBefore(legendDiv, selector.parentNode.nextSibling); }
+            });
+        }).catch(error => console.error("Gagal memuat file GeoJSON:", error));
+    </script>
+</body>
+</html>
